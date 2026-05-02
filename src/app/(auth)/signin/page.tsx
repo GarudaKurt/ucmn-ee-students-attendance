@@ -60,7 +60,7 @@ const SignIn = () => {
     <div className="min-h-screen flex justify-center items-center mt-2 bg-white">
       <Card className="w-full max-w-sm">
         <CardHeader>
-          <CardTitle>Login to your account</CardTitle>
+          <CardTitle>Attendance Monitoring</CardTitle>
           <CardDescription>
             Enter your email and password to login.
           </CardDescription>
@@ -95,12 +95,12 @@ const SignIn = () => {
               )}
             </div>
             <div className="flex flex-col gap-2 mt-4">
-              <Button type="submit" className="w-full" disabled={loading}>
+              <Button type="submit" className="w-full bg-blue-600 hover:bg-blue-800" disabled={loading}>
                 {loading ? "Logging in..." : "Login"}
               </Button>
             </div>
           </form>
-          <Button variant="outline" className="w-full mt-2" onClick={register}>
+          <Button variant="outline" className="w-full mt-2 bg-green-600 hover:bg-green-800 text-white hover:text-white" onClick={register}>
             Create Account
           </Button>
         </CardContent>

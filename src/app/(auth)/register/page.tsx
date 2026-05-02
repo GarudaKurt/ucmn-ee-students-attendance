@@ -117,10 +117,10 @@ const Register = () => {
               )}
             </div>
             <div className="flex flex-col gap-2 mt-4">
-              <Button type="submit" className="w-full" disabled={loading}>
+              <Button type="submit" className="w-full bg-green-600 text-white hover:bg-green-800 hover:text-white" disabled={loading}>
                 {loading ? "Creating Account..." : "Create Account"}
               </Button>
-              <Button variant="outline" className="w-full" onClick={signIn}>
+              <Button variant="outline" className="w-full bg-blue-600 hover:bg-blue-800 text-white hover:text-white" onClick={signIn}>
                 Login
               </Button>
             </div>

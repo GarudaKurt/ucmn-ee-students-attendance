@@ -10,7 +10,6 @@ import {
   serverTimestamp,
   query,
   where,
-  orderBy,
   arrayUnion,
   Timestamp,
 } from "firebase/firestore";
@@ -25,42 +24,38 @@ import {
 
 export type ScheduleType = "MWF" | "TTH" | "FS";
 
+export type AttendanceStatus = "Present" | "Late" | "Absent";
+
 /**
- * A single day's time log entry stored inside an attendance document.
- * One entry is appended per session/class day the student attends (or misses).
+ * A single day's attendance log entry stored inside an attendance document.
+ * One entry is appended per session/class day.
  */
 export type TimeLog = {
-  date: string;           // "YYYY-MM-DD" — the session date
-  time_in: string | null; // actual clock-in  e.g. "08:03", null if absent
-  time_out: string | null;// actual clock-out e.g. "10:00", null if not yet out
-  status: "Present" | "Absent" | "Late";
+  date:             string;           // "YYYY-MM-DD" — the session date
+  attendanceStatus: AttendanceStatus; // manually set by teacher
 };
 
 /**
  * One attendance document per student per schedule (subject).
- * All daily time logs are stored as an array inside this single document.
+ * All daily logs are stored as an array inside this single document.
  */
 export type AttendanceRecord = {
   id?: string;
 
   // ── Student identifiers ──────────────────────────────────────────────────
   student_doc_id: string;   // Firestore doc ID of the student
-  student_id: string;       // e.g. "2026-00001"
-  student_name: string;
+  student_id:     string;   // e.g. "2026-00001"
+  student_name:   string;
 
   // ── Schedule identifiers ─────────────────────────────────────────────────
-  schedule_id: string;      // Firestore doc ID of the classroom_schedule
-  subject_name: string;
+  schedule_id:    string;   // Firestore doc ID of the classroom_schedule
+  subject_name:   string;
   classroom_name: string;
-  schedule_type: ScheduleType;
-  time_start: string;       // scheduled class start  e.g. "08:00"
-  time_end: string;         // scheduled class end    e.g. "10:00"
+  schedule_type:  ScheduleType;
+  time_start:     string;   // scheduled class start  e.g. "08:00"
+  time_end:       string;   // scheduled class end    e.g. "10:00"
 
   // ── Daily logs ───────────────────────────────────────────────────────────
-  /**
-   * Append one TimeLog per session day.
-   * Use logAttendance() to add and updateTimeOut() to patch time_out.
-   */
   time_logs: TimeLog[];
 
   created_at?: Timestamp | Date;
@@ -68,35 +63,35 @@ export type AttendanceRecord = {
 };
 
 export type EnrolledSubject = {
-  schedule_id: string;
-  subject_name: string;
+  schedule_id:    string;
+  subject_name:   string;
   classroom_name: string;
-  instructor: string;
-  schedule_type: ScheduleType;
-  start_date: string;
-  end_date: string;
-  time_start: string;
-  time_end: string;
-  enrolled_at: Timestamp | Date;
+  instructor:     string;
+  schedule_type:  ScheduleType;
+  start_date:     string;
+  end_date:       string;
+  time_start:     string;
+  time_end:       string;
+  enrolled_at:    Timestamp | Date;
 };
 
 export type Student = {
-  id?: string;
-  student_id: string;
-  full_name: string;
-  email: string;
-  contact: string;
-  address: string;
-  birthdate: string;
-  year_level: string;
-  section: string;
-  gender: string;
-  guardian_name: string;
-  guardian_contact: string;
+  id?:               string;
+  student_id:        string;
+  full_name:         string;
+  email:             string;
+  contact:           string;
+  address:           string;
+  birthdate:         string;
+  year_level:        string;
+  section:           string;
+  gender:            string;
+  guardian_name:     string;
+  guardian_contact:  string;
   enrolled_subjects: EnrolledSubject[];
-  status?: "Active" | "Inactive";
-  created_at?: Timestamp | Date;
-  updated_at?: Timestamp | Date;
+  status?:           "Active" | "Inactive";
+  created_at?:       Timestamp | Date;
+  updated_at?:       Timestamp | Date;
 };
 
 // ─── Collection references ────────────────────────────────────────────────────
@@ -106,12 +101,8 @@ const ATTENDANCE_COL = "attendance";
 
 // ─── Internal helpers ─────────────────────────────────────────────────────────
 
-/**
- * Verify that a student is enrolled in the given schedule.
- * Throws if the schedule does not exist or the student is not enrolled.
- */
 async function assertStudentEnrolled(
-  scheduleId: string,
+  scheduleId:   string,
   studentDocId: string
 ): Promise<ClassroomSchedule> {
   const schedule = await getScheduleById(scheduleId);
@@ -125,24 +116,12 @@ async function assertStudentEnrolled(
       `Student "${studentDocId}" is not enrolled in schedule "${scheduleId}".`
     );
   }
-
   return schedule;
 }
 
-/**
- * Warn (but do NOT throw) when the given date doesn't match any session.
- *
- * Reasons this can legitimately happen:
- *  - The sessions array in Firestore hasn't been populated yet.
- *  - A makeup / special class day was added outside the normal session list.
- *  - Clock/timezone drift between the device and the session date strings.
- *
- * We log a warning so the issue is visible in the console, but we still
- * write the attendance record so no real scan is ever silently dropped.
- */
 function warnIfInvalidSessionDate(
   schedule: ClassroomSchedule,
-  date: string
+  date:     string
 ): void {
   const sessions = schedule.sessions ?? [];
   if (sessions.length === 0) {
@@ -152,8 +131,7 @@ function warnIfInvalidSessionDate(
     );
     return;
   }
-  const sessionExists = sessions.some((s) => s.date === date);
-  if (!sessionExists) {
+  if (!sessions.some((s) => s.date === date)) {
     console.warn(
       `[attendanceService] "${date}" is not in the sessions list for ` +
       `schedule "${schedule.id}". Logging attendance anyway. ` +
@@ -162,17 +140,13 @@ function warnIfInvalidSessionDate(
   }
 }
 
-/**
- * Find an existing attendance document for a student + schedule pair.
- * Returns null when none exists yet.
- */
 async function findAttendanceDoc(
-  scheduleId: string,
+  scheduleId:   string,
   studentDocId: string
 ): Promise<{ id: string; data: AttendanceRecord } | null> {
   const q = query(
     collection(firestore, ATTENDANCE_COL),
-    where("schedule_id", "==", scheduleId),
+    where("schedule_id",    "==", scheduleId),
     where("student_doc_id", "==", studentDocId)
   );
   const snap = await getDocs(q);
@@ -184,46 +158,37 @@ async function findAttendanceDoc(
 // ─── ATTENDANCE: CREATE / LOG ─────────────────────────────────────────────────
 
 /**
- * Log (or initialise) an attendance entry for one session day.
+ * Log an attendance entry for one session day.
  *
  * Behaviour:
- *  1. Validates student is enrolled in the schedule (via scheduleService).
- *  2. Warns if `date` doesn't match a session in the schedule's `sessions` array (non-blocking).
- *  3. If no attendance document exists for student + schedule → creates one.
- *  4. If the document already exists → appends a new TimeLog for the date.
- *     (Does NOT overwrite an existing log for the same date; call updateTimeOut
- *      or updateTimeIn instead.)
+ *  1. Validates student is enrolled in the schedule.
+ *  2. Warns if `date` doesn't match a session (non-blocking).
+ *  3. No attendance doc exists → creates one with the first TimeLog.
+ *  4. Doc exists but date not yet logged → appends a new TimeLog.
+ *  5. Doc exists and date already logged → throws (use updateAttendanceStatus).
  *
  * Returns the Firestore doc ID of the attendance document.
  */
 export async function logAttendance(data: {
-  student_doc_id: string;
-  student_id: string;
-  student_name: string;
-  schedule_id: string;
-  date: string;           // "YYYY-MM-DD"
-  time_in: string | null; // null → marked Absent immediately
-  time_out: string | null;
+  student_doc_id:   string;
+  student_id:       string;
+  student_name:     string;
+  schedule_id:      string;
+  date:             string;           // "YYYY-MM-DD"
+  attendanceStatus: AttendanceStatus;
 }): Promise<string> {
-  // 1. Enrollment + schedule validation
   const schedule = await assertStudentEnrolled(data.schedule_id, data.student_doc_id);
-
-  // 2. Session date check (warn only — never blocks a real scan)
   warnIfInvalidSessionDate(schedule, data.date);
 
-  // 3. Build the new TimeLog entry
   const newLog: TimeLog = {
-    date: data.date,
-    time_in: data.time_in,
-    time_out: data.time_out,
-    status: computeStatus(data.time_in, schedule.time_start),
+    date:             data.date,
+    attendanceStatus: data.attendanceStatus,
   };
 
-  // 4. Upsert the attendance document
   const existing = await findAttendanceDoc(data.schedule_id, data.student_doc_id);
 
   if (!existing) {
-    // Create a brand-new attendance doc for this student + schedule
+    // Create a brand-new attendance doc
     const ref = await addDoc(collection(firestore, ATTENDANCE_COL), {
       student_doc_id:  data.student_doc_id,
       student_id:      data.student_id,
@@ -246,11 +211,10 @@ export async function logAttendance(data: {
   if (alreadyLogged) {
     throw new Error(
       `Attendance for student "${data.student_doc_id}" on "${data.date}" is already logged. ` +
-      `Use updateTimeIn() or updateTimeOut() to modify it.`
+      `Use updateAttendanceStatus() to modify it.`
     );
   }
 
-  // Append the new log using arrayUnion
   await updateDoc(doc(firestore, ATTENDANCE_COL, existing.id), {
     time_logs:  arrayUnion(newLog),
     updated_at: serverTimestamp(),
@@ -259,25 +223,35 @@ export async function logAttendance(data: {
   return existing.id;
 }
 
-// ─── ATTENDANCE: UPDATE ───────────────────────────────────────────────────────
+// ─── ATTENDANCE: UPDATE STATUS ────────────────────────────────────────────────
 
 /**
- * Patch the `time_out` field on a specific date's TimeLog.
- * Also recomputes status now that the full session is known (optional —
- * status at time-out stays as-is since "Present" / "Late" is set on time-in).
+ * Update the `attendanceStatus` on an existing TimeLog for a specific date.
+ * If a log for that date doesn't exist yet, it is appended automatically.
  */
-export async function updateTimeOut(
-  attendanceDocId: string,
-  date: string,      // "YYYY-MM-DD"  — identifies which log to patch
-  timeOut: string    // e.g. "10:05"
+export async function updateAttendanceStatus(
+  attendanceDocId:  string,
+  date:             string,           // "YYYY-MM-DD"
+  attendanceStatus: AttendanceStatus
 ): Promise<void> {
   const snap = await getDoc(doc(firestore, ATTENDANCE_COL, attendanceDocId));
   if (!snap.exists()) throw new Error("Attendance document not found.");
 
-  const record = snap.data() as AttendanceRecord;
-  const updatedLogs = (record.time_logs ?? []).map((log) =>
-    log.date === date ? { ...log, time_out: timeOut } : log
-  );
+  const record    = snap.data() as AttendanceRecord;
+  const existingLogs = record.time_logs ?? [];
+  const logExists = existingLogs.some((l) => l.date === date);
+
+  let updatedLogs: TimeLog[];
+
+  if (logExists) {
+    // Patch the existing entry for that date
+    updatedLogs = existingLogs.map((log) =>
+      log.date === date ? { ...log, attendanceStatus } : log
+    );
+  } else {
+    // Append a new entry for that date
+    updatedLogs = [...existingLogs, { date, attendanceStatus }];
+  }
 
   await updateDoc(doc(firestore, ATTENDANCE_COL, attendanceDocId), {
     time_logs:  updatedLogs,
@@ -286,38 +260,40 @@ export async function updateTimeOut(
 }
 
 /**
- * Patch the `time_in` and recompute `status` on a specific date's TimeLog.
- * Useful for correcting a mis-scan or manually entering late arrivals.
+ * Upsert helper used by the UI:
+ * - Creates the attendance doc + first log if nothing exists yet.
+ * - Updates the status if a doc/log already exists.
+ *
+ * This is the single function the component should call on "Submit".
  */
-export async function updateTimeIn(
-  attendanceDocId: string,
-  date: string,
-  timeIn: string | null
-): Promise<void> {
-  const snap = await getDoc(doc(firestore, ATTENDANCE_COL, attendanceDocId));
-  if (!snap.exists()) throw new Error("Attendance document not found.");
+export async function saveAttendanceStatus(data: {
+  student_doc_id:   string;
+  student_id:       string;
+  student_name:     string;
+  schedule_id:      string;
+  date:             string;
+  attendanceStatus: AttendanceStatus;
+  attDocId:         string | null;    // pass null if doc doesn't exist yet
+}): Promise<void> {
+  if (!data.attDocId) {
+    // No doc yet — logAttendance will create it
+    await logAttendance({
+      student_doc_id:   data.student_doc_id,
+      student_id:       data.student_id,
+      student_name:     data.student_name,
+      schedule_id:      data.schedule_id,
+      date:             data.date,
+      attendanceStatus: data.attendanceStatus,
+    });
+    return;
+  }
 
-  const record = snap.data() as AttendanceRecord;
-  const updatedLogs = (record.time_logs ?? []).map((log) => {
-    if (log.date !== date) return log;
-    return {
-      ...log,
-      time_in: timeIn,
-      status:  computeStatus(timeIn, record.time_start),
-    };
-  });
-
-  await updateDoc(doc(firestore, ATTENDANCE_COL, attendanceDocId), {
-    time_logs:  updatedLogs,
-    updated_at: serverTimestamp(),
-  });
+  // Doc exists — update or append the log for this date
+  await updateAttendanceStatus(data.attDocId, data.date, data.attendanceStatus);
 }
 
 // ─── ATTENDANCE: READ ─────────────────────────────────────────────────────────
 
-/**
- * Real-time listener for ALL attendance documents.
- */
 export function subscribeToAttendance(
   callback: (records: AttendanceRecord[]) => void
 ): () => void {
@@ -326,12 +302,9 @@ export function subscribeToAttendance(
   });
 }
 
-/**
- * Real-time listener filtered by schedule (subject).
- */
 export function subscribeToAttendanceBySchedule(
   scheduleId: string,
-  callback: (records: AttendanceRecord[]) => void
+  callback:   (records: AttendanceRecord[]) => void
 ): () => void {
   const q = query(
     collection(firestore, ATTENDANCE_COL),
@@ -342,12 +315,9 @@ export function subscribeToAttendanceBySchedule(
   });
 }
 
-/**
- * Real-time listener filtered by student doc ID.
- */
 export function subscribeToAttendanceByStudent(
   studentDocId: string,
-  callback: (records: AttendanceRecord[]) => void
+  callback:     (records: AttendanceRecord[]) => void
 ): () => void {
   const q = query(
     collection(firestore, ATTENDANCE_COL),
@@ -369,7 +339,7 @@ export function subscribeToStudents(
 }
 
 export async function updateStudent(
-  id: string,
+  id:   string,
   data: Partial<Omit<Student, "id">>
 ): Promise<void> {
   await updateDoc(doc(firestore, STUDENTS_COL, id), {
@@ -386,24 +356,7 @@ export async function deleteStudentDoc(id: string): Promise<void> {
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 /**
- * Compute attendance status from actual vs scheduled start time.
- * Grace period: 15 minutes.
- */
-export function computeStatus(
-  timeIn: string | null,
-  scheduledStart: string
-): "Present" | "Absent" | "Late" {
-  if (!timeIn) return "Absent";
-  const [sh, sm] = scheduledStart.split(":").map(Number);
-  const [ah, am] = timeIn.split(":").map(Number);
-  const scheduledMins = sh * 60 + sm;
-  const actualMins    = ah * 60 + am;
-  return actualMins <= scheduledMins + 15 ? "Present" : "Late";
-}
-
-/**
- * From a student's attendance document, return a summary map:
- * date → TimeLog, for quick lookups per session day.
+ * Index a student's time_logs by date for O(1) lookups.
  */
 export function buildLogsByDate(
   record: AttendanceRecord
@@ -412,20 +365,20 @@ export function buildLogsByDate(
 }
 
 /**
- * Compute overall summary stats from a student's time_logs array.
+ * Compute summary stats from a student's time_logs array.
  */
 export function summariseLogs(logs: TimeLog[]): {
-  total: number;
+  total:   number;
   present: number;
-  late: number;
-  absent: number;
+  late:    number;
+  absent:  number;
 } {
   return logs.reduce(
     (acc, log) => {
       acc.total++;
-      if (log.status === "Present") acc.present++;
-      else if (log.status === "Late") acc.late++;
-      else acc.absent++;
+      if      (log.attendanceStatus === "Present") acc.present++;
+      else if (log.attendanceStatus === "Late")    acc.late++;
+      else                                          acc.absent++;
       return acc;
     },
     { total: 0, present: 0, late: 0, absent: 0 }

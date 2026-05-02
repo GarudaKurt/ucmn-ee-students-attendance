@@ -18,7 +18,6 @@ import {
 } from "firebase/firestore";
 import { firestore } from "@/../../firebase/configFirebase";
 
-// ─── Types ────────────────────────────────────────────────────────────────────
 
 export type ScheduleType = "MWF" | "TTH" | "FS";
 
@@ -30,8 +29,8 @@ export type EnrolledStudent = {
 };
 
 export type SessionDate = {
-  date: string;       // "YYYY-MM-DD"
-  dayOfWeek: string;  // e.g. "Monday"
+  date: string;       
+  dayOfWeek: string; 
 };
 
 export type ClassroomSchedule = {
@@ -40,28 +39,23 @@ export type ClassroomSchedule = {
   subject_name: string;
   instructor: string;
   schedule_type: ScheduleType;
-  start_date: string;           // auto-derived from first session
-  end_date: string;             // auto-derived from last session
+  start_date: string;           
+  end_date: string;           
   time_start: string;
   time_end: string;
   status: "Active" | "Upcoming" | "Completed";
   enrolled_students: EnrolledStudent[];
-  sessions: SessionDate[];      // ← NEW: full session array
+  sessions: SessionDate[];
   max_students?: number;
   created_at?: Timestamp | Date;
   updated_at?: Timestamp | Date;
 };
 
-// Firestore collection reference
 const SCHEDULES_COL = "classroom_schedules";
-const schedulesRef = collection(firestore, SCHEDULES_COL);
+const STUDENTS_COL  = "students";
+const schedulesRef  = collection(firestore, SCHEDULES_COL);
 
-// ─── CREATE ───────────────────────────────────────────────────────────────────
 
-/**
- * Add a new classroom schedule to Firestore.
- * enrolled_students starts as an empty array.
- */
 export async function createSchedule(
   data: Omit<ClassroomSchedule, "id" | "enrolled_students" | "created_at" | "updated_at">
 ): Promise<string> {
@@ -75,29 +69,18 @@ export async function createSchedule(
   return docRef.id;
 }
 
-// ─── READ ─────────────────────────────────────────────────────────────────────
 
-/**
- * Fetch all classroom schedules once.
- */
 export async function getAllSchedules(): Promise<ClassroomSchedule[]> {
   const snap = await getDocs(schedulesRef);
   return snap.docs.map((d) => ({ id: d.id, ...d.data() } as ClassroomSchedule));
 }
 
-/**
- * Fetch a single schedule by Firestore document ID.
- */
 export async function getScheduleById(id: string): Promise<ClassroomSchedule | null> {
   const snap = await getDoc(doc(firestore, SCHEDULES_COL, id));
   if (!snap.exists()) return null;
   return { id: snap.id, ...snap.data() } as ClassroomSchedule;
 }
 
-/**
- * Real-time listener — calls `callback` whenever the collection changes.
- * Returns the unsubscribe function.
- */
 export function subscribeToSchedules(
   callback: (schedules: ClassroomSchedule[]) => void
 ): () => void {
@@ -107,11 +90,7 @@ export function subscribeToSchedules(
   });
 }
 
-// ─── UPDATE ───────────────────────────────────────────────────────────────────
 
-/**
- * Update non-enrollment fields of a schedule.
- */
 export async function updateSchedule(
   id: string,
   data: Partial<Omit<ClassroomSchedule, "id" | "enrolled_students">>
@@ -122,28 +101,16 @@ export async function updateSchedule(
   });
 }
 
-// ─── DELETE ───────────────────────────────────────────────────────────────────
 
-/**
- * Delete a schedule document entirely.
- */
 export async function deleteSchedule(id: string): Promise<void> {
   await deleteDoc(doc(firestore, SCHEDULES_COL, id));
 }
 
-// ─── ENROLLMENT ───────────────────────────────────────────────────────────────
-
-/**
- * Enroll a student in a schedule.
- * Uses arrayUnion to avoid duplicate entries.
- */
 export async function enrollStudent(
   scheduleId: string,
   student: Omit<EnrolledStudent, "enrolledAt">
 ): Promise<void> {
   const scheduleDoc = doc(firestore, SCHEDULES_COL, scheduleId);
-
-  // Check capacity before enrolling
   const snap = await getDoc(scheduleDoc);
   if (!snap.exists()) throw new Error("Schedule not found.");
 
@@ -156,20 +123,33 @@ export async function enrollStudent(
     throw new Error("This schedule has reached its maximum enrollment capacity.");
   }
 
-  const newEntry: EnrolledStudent = {
-    ...student,
-    enrolledAt: new Date(),
-  };
+  const newEntry: EnrolledStudent = { ...student, enrolledAt: new Date() };
 
   await updateDoc(scheduleDoc, {
     enrolled_students: arrayUnion(newEntry),
     updated_at: serverTimestamp(),
   });
+
+  // 2. Add subject to the student's enrolled_subjects
+  const studentDocRef = doc(firestore, STUDENTS_COL, student.uid);
+  const enrolledSubjectEntry = {
+    schedule_id:    scheduleId,
+    subject_name:   schedule.subject_name,
+    classroom_name: schedule.classroom_name,
+    instructor:     schedule.instructor,
+    schedule_type:  schedule.schedule_type,
+    start_date:     schedule.start_date,
+    end_date:       schedule.end_date,
+    time_start:     schedule.time_start,
+    time_end:       schedule.time_end,
+    enrolled_at:    new Date(),
+  };
+  await updateDoc(studentDocRef, {
+    enrolled_subjects: arrayUnion(enrolledSubjectEntry),
+    updated_at: serverTimestamp(),
+  });
 }
 
-/**
- * Remove (unenroll) a student from a schedule by their UID.
- */
 export async function unenrollStudent(
   scheduleId: string,
   studentUid: string
@@ -186,11 +166,22 @@ export async function unenrollStudent(
     enrolled_students: arrayRemove(studentEntry),
     updated_at: serverTimestamp(),
   });
+
+  const studentDocRef = doc(firestore, STUDENTS_COL, studentUid);
+  const studentSnap = await getDoc(studentDocRef);
+  if (studentSnap.exists()) {
+    const studentData = studentSnap.data();
+    const updatedSubjects = (studentData.enrolled_subjects ?? []).filter(
+      (sub: any) => sub.schedule_id !== scheduleId
+    );
+    await updateDoc(studentDocRef, {
+      enrolled_subjects: updatedSubjects,
+      updated_at: serverTimestamp(),
+    });
+  }
 }
 
-/**
- * Get all schedules a specific student is enrolled in.
- */
+
 export async function getSchedulesForStudent(
   studentUid: string
 ): Promise<ClassroomSchedule[]> {
@@ -198,4 +189,54 @@ export async function getSchedulesForStudent(
   return all.filter((s) =>
     s.enrolled_students.some((e) => e.uid === studentUid)
   );
+}
+
+export async function backfillEnrolledSubjects(): Promise<void> {
+  const schedules = await getAllSchedules();
+
+  for (const schedule of schedules) {
+    if (!schedule.id) continue;
+
+    for (const enrolledStudent of schedule.enrolled_students) {
+      const studentDocRef = doc(firestore, STUDENTS_COL, enrolledStudent.uid);
+      const studentSnap   = await getDoc(studentDocRef);
+      if (!studentSnap.exists()) {
+        console.warn(`Student doc not found for uid: ${enrolledStudent.uid}`);
+        continue;
+      }
+
+      const studentData      = studentSnap.data();
+      const existingSubjects: any[] = studentData.enrolled_subjects ?? [];
+
+      const alreadyHas = existingSubjects.some(
+        (sub) => sub.schedule_id === schedule.id
+      );
+      if (alreadyHas) {
+        console.log(`Already exists — skipping: ${enrolledStudent.displayName} → ${schedule.subject_name}`);
+        continue;
+      }
+
+      const newSubjectEntry = {
+        schedule_id:    schedule.id,
+        subject_name:   schedule.subject_name,
+        classroom_name: schedule.classroom_name,
+        instructor:     schedule.instructor,
+        schedule_type:  schedule.schedule_type,
+        start_date:     schedule.start_date,
+        end_date:       schedule.end_date,
+        time_start:     schedule.time_start,
+        time_end:       schedule.time_end,
+        enrolled_at:    new Date(),
+      };
+
+      await updateDoc(studentDocRef, {
+        enrolled_subjects: arrayUnion(newSubjectEntry),
+        updated_at:        serverTimestamp(),
+      });
+
+      console.log(`Backfilled: ${enrolledStudent.displayName} → ${schedule.subject_name}`);
+    }
+  }
+
+  console.log("Backfill complete.");
 }

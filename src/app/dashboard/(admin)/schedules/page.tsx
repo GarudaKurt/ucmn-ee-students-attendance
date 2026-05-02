@@ -44,7 +44,6 @@ import {
   subscribeToStudents,
 } from "@/app/services/studentService";
 
-// ─── Constants ────────────────────────────────────────────────────────────────
 
 const SCHEDULE_DAYS: Record<ScheduleType, number[]> = {
   MWF: [1, 3, 5],
@@ -72,7 +71,6 @@ const statusColor: Record<string, string> = {
 
 const DAY_NAMES = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
-// ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function buildSessionArray(dates: Date[], timeStart: string, timeEnd: string): SessionDate[] {
   return dates.map((d) => ({
@@ -101,15 +99,11 @@ function getSessionDatesInRange(
   );
 }
 
-// ─── Session Chip ─────────────────────────────────────────────────────────────
-
 const SessionChip: React.FC<{ date: Date }> = ({ date }) => (
   <span className="inline-block bg-gray-100 text-gray-700 text-[10px] font-medium px-2 py-0.5 rounded-full border border-gray-200">
     {format(date, "MMM d")}
   </span>
 );
-
-// ─── Enroll Students Dialog ───────────────────────────────────────────────────
 
 type EnrollStudentsDialogProps = {
   open: boolean;
@@ -129,12 +123,9 @@ const EnrollStudentsDialog: React.FC<EnrollStudentsDialogProps> = ({
   onUnenrollStudent,
 }) => {
   const [search,     setSearch]     = useState("");
-  // Map of studentDocId → "adding" | "removing" | null for per-row loading
   const [processing, setProcessing] = useState<Record<string, "adding" | "removing" | null>>({});
-  // Map of studentDocId → error message
   const [errors,     setErrors]     = useState<Record<string, string>>({});
 
-  // Reset search when dialog opens
   useEffect(() => {
     if (open) { setSearch(""); setErrors({}); }
   }, [open]);
@@ -144,7 +135,6 @@ const EnrollStudentsDialog: React.FC<EnrollStudentsDialogProps> = ({
   const enrolledUids = new Set(schedule.enrolled_students.map((s) => s.uid));
   const isFull       = schedule.enrolled_students.length >= (schedule.max_students ?? 40);
 
-  // Filter students by search term
   const filtered = allStudents.filter((s) => {
     const t = search.toLowerCase();
     return (
@@ -342,8 +332,6 @@ const EnrollStudentsDialog: React.FC<EnrollStudentsDialogProps> = ({
   );
 };
 
-// ─── Schedule Card ────────────────────────────────────────────────────────────
-
 type ScheduleCardProps = {
   schedule: ClassroomSchedule;
   sessionDates?: Date[];
@@ -473,12 +461,10 @@ const ScheduleCard: React.FC<ScheduleCardProps> = ({
   );
 };
 
-// ─── Main Component ───────────────────────────────────────────────────────────
 
 const ClassroomSchedules: React.FC = () => {
   const [user] = useAuthState(auth);
 
-  // ── Data ──────────────────────────────────────────────────────────────────
   const [schedules,  setSchedules]  = useState<ClassroomSchedule[]>([]);
   const [allStudents, setAllStudents] = useState<Student[]>([]);
   const [loadingSch, setLoadingSch] = useState(true);
@@ -488,12 +474,10 @@ const ClassroomSchedules: React.FC = () => {
     const unsubSch = subscribeToSchedules((data) => {
       setSchedules(data); setLoadingSch(false);
     });
-    // Subscribe to students once so the dialog always has fresh data
     const unsubStu = subscribeToStudents((data) => setAllStudents(data));
     return () => { unsubSch(); unsubStu(); };
   }, []);
 
-  // ── Filters ───────────────────────────────────────────────────────────────
   const [filterClassroom,  setFilterClassroom]  = useState("");
   const [filterSubject,    setFilterSubject]    = useState("");
   const [filterStatus,     setFilterStatus]     = useState("all");
@@ -501,7 +485,6 @@ const ClassroomSchedules: React.FC = () => {
   const [filterRangeStart, setFilterRangeStart] = useState<Date | undefined>();
   const [filterRangeEnd,   setFilterRangeEnd]   = useState<Date | undefined>();
 
-  // ── New schedule form ─────────────────────────────────────────────────────
   const [isSheetOpen,   setIsSheetOpen]   = useState(false);
   const [saving,        setSaving]        = useState(false);
   const [classroomName, setClassroomName] = useState("");
@@ -514,15 +497,11 @@ const ClassroomSchedules: React.FC = () => {
   const [timeEnd,       setTimeEnd]       = useState("");
   const [maxStudents,   setMaxStudents]   = useState("40");
 
-  // ── Detail sheet ──────────────────────────────────────────────────────────
   const [isDetailOpen,         setIsDetailOpen]         = useState(false);
   const [selectedSchedule,     setSelectedSchedule]     = useState<ClassroomSchedule | null>(null);
   const [selectedSessionDates, setSelectedSessionDates] = useState<Date[]>([]);
 
-  // ── Enroll dialog ─────────────────────────────────────────────────────────
   const [enrollDialogSchedule, setEnrollDialogSchedule] = useState<ClassroomSchedule | null>(null);
-
-  // ── Computed ──────────────────────────────────────────────────────────────
 
   const hasDateFilter = !!filterRangeStart && !!filterRangeEnd;
 
@@ -564,8 +543,6 @@ const ClassroomSchedules: React.FC = () => {
     );
   }, [scheduleType, startDate, endDate]);
 
-  // ── Handlers ──────────────────────────────────────────────────────────────
-
   const handleSaveSchedule = async () => {
     if (!classroomName || !subjectName || !instructor || !scheduleType ||
         !startDate || !endDate || !timeStart || !timeEnd) {
@@ -599,10 +576,7 @@ const ClassroomSchedules: React.FC = () => {
     }
   };
 
-  /**
-   * Enroll a student into the currently-open enroll dialog's schedule.
-   * Also syncs the student's enrolled_subjects array in the students collection.
-   */
+
   const handleEnrollStudent = useCallback(async (
     scheduleId: string,
     student: Student
@@ -633,7 +607,6 @@ const ClassroomSchedules: React.FC = () => {
   };
 
   const handleEnrollClick = (schedule: ClassroomSchedule) => {
-    // Always use the freshest schedule from the live list so enrolled counts are current
     const fresh = schedules.find((s) => s.id === schedule.id) ?? schedule;
     setEnrollDialogSchedule(fresh);
   };
@@ -644,8 +617,6 @@ const ClassroomSchedules: React.FC = () => {
     setFilterRangeStart(undefined); setFilterRangeEnd(undefined);
   };
 
-  // Keep the enroll dialog schedule in sync with live Firestore updates
-  // so the capacity bar and enrolled badges update in real-time
   useEffect(() => {
     if (!enrollDialogSchedule) return;
     const fresh = schedules.find((s) => s.id === enrollDialogSchedule.id);
@@ -655,8 +626,6 @@ const ClassroomSchedules: React.FC = () => {
   const hasActiveFilters =
     filterClassroom || filterSubject || filterStatus !== "all" ||
     filterSchedType !== "all" || hasDateFilter;
-
-  // ── Render ────────────────────────────────────────────────────────────────
 
   return (
     <>
